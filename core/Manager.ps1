@@ -5,6 +5,7 @@ param([ValidateSet('', 'install', 'uninstall', 'reset')][string]$Do = '', [strin
 
 if ($Do) {
     try {
+        Update-Catalog
         $ids = @($Mods -split ',' | Where-Object { $_ })
         switch ($Do) {
             'install'   { Install-Mods $ids;   Write-Host "`nDone. Your mods are installed." -ForegroundColor Green }
@@ -23,7 +24,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'VHOLUME Mod Loader'
-$form.ClientSize = New-Object System.Drawing.Size(752, 350)
+$form.ClientSize = New-Object System.Drawing.Size(752, 520)
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
@@ -36,16 +37,17 @@ $form.Controls.Add($head)
 $list = New-Object System.Windows.Forms.ListView
 $list.SetBounds(14, 108, 724, 150)
 $list.View = 'Details'; $list.CheckBoxes = $true; $list.FullRowSelect = $true; $list.HeaderStyle = 'Nonclickable'
-[void]$list.Columns.Add('Mod', 130)
-[void]$list.Columns.Add('Installed', 90)
-[void]$list.Columns.Add('Status', 100)
-[void]$list.Columns.Add('Latest', 70)
-[void]$list.Columns.Add('What it does', 330)
+[void]$list.Columns.Add('Mod', 145)
+[void]$list.Columns.Add('Installed', 70)
+[void]$list.Columns.Add('Latest', 60)
+[void]$list.Columns.Add('Released', 90)
+[void]$list.Columns.Add('Status', 165)
+[void]$list.Columns.Add('What it does', 190)
 $form.Controls.Add($list)
 
 function New-Button([string]$text, [int]$x, [int]$w) {
     $b = New-Object System.Windows.Forms.Button
-    $b.Text = $text; $b.SetBounds($x, 272, $w, 34); $form.Controls.Add($b); $b
+    $b.Text = $text; $b.SetBounds($x, 442, $w, 34); $form.Controls.Add($b); $b
 }
 $btnInstall = New-Button 'Install / Update' 14 160
 $btnRemove  = New-Button 'Uninstall' 184 120
@@ -53,38 +55,87 @@ $btnRefresh = New-Button 'Refresh' 314 90
 $btnReset   = New-Button 'Reset game (no mods)' 548 190
 
 $foot = New-Object System.Windows.Forms.Label
-$foot.SetBounds(14, 316, 724, 24)
+$foot.SetBounds(14, 486, 724, 24)
 $foot.ForeColor = [System.Drawing.Color]::DimGray
+$foot.AutoEllipsis = $true
 $foot.Text = 'Close VHOLUME first. A game window opens and closes by itself while mods are built.'
 $form.Controls.Add($foot)
 
+$details = New-Object System.Windows.Forms.TextBox
+$details.SetBounds(14, 266, 724, 164)
+$details.Multiline = $true; $details.ReadOnly = $true; $details.ScrollBars = 'Vertical'; $details.BackColor = [System.Drawing.Color]::White
+$form.Controls.Add($details)
+
+$btnPage = New-Button 'Mod page' 412 90
+$btnSelf = New-Object System.Windows.Forms.Button
+$btnSelf.SetBounds(548, 482, 190, 30); $btnSelf.Visible = $false; $form.Controls.Add($btnSelf)
+
+function Show-Details {
+    $item = @($list.SelectedItems) | Select-Object -First 1
+    if (-not $item) { $details.Text = 'Click a mod to see what is new in it.'; return }
+    $e = Get-CatalogEntry ([string]$item.Tag)
+    $r = Get-LatestRelease $e
+    if (-not $r) { $details.Text = "$($e.Title)`r`nNo release information (GitHub not reached)."; return }
+    $kind = if ($r.PreRelease) { ' (test build)' } else { '' }
+    $notes = $r.Notes -replace '\[([^\]]+)\]\([^)]+\)', '$1' -replace '(?m)^#+\s*', '' -replace '\*\*|`', ''
+    $details.Text = "$($e.Title) $($r.Version)$kind`r`nReleased $($r.Date)  |  $([math]::Round($r.Size / 1MB, 1)) MB  |  downloaded $($r.Downloads) times`r`n`r`n" + (($notes -split "`r?`n") -join "`r`n")
+}
+$list.Add_SelectedIndexChanged({ Show-Details })
+$btnPage.Add_Click({
+    $item = @($list.SelectedItems) | Select-Object -First 1
+    if ($item) { Start-Process "https://github.com/$((Get-CatalogEntry ([string]$item.Tag)).Repo)" }
+    else { Start-Process "https://github.com/$LoaderRepo" }
+})
+$btnSelf.Add_Click({
+    $r = Get-LoaderUpdate
+    if (-not $r) { return }
+    if ([System.Windows.Forms.MessageBox]::Show("Update the loader to $($r.Version)?`nIt downloads from github.com/$LoaderRepo and reopens.", $form.Text, 'YesNo') -ne 'Yes') { return }
+    try { Update-Loader }
+    catch { [void][System.Windows.Forms.MessageBox]::Show("$_", $form.Text); return }
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$PSCommandPath`""
+    $form.Close()
+})
+
 $buttons = @($btnInstall, $btnRemove, $btnRefresh, $btnReset)
 
-function Update-View {
+function Update-View([switch]$Force) {
+    Update-Catalog -Force:$Force
     $list.Items.Clear()
-    $offline = $false; $newer = $false
+    $updates = @()
     $state = Get-GameState
     foreach ($e in $Catalog) {
         $status = Get-ModStatus $state $e.Id
         $have = Get-InstalledVersion $e.Id
         $rel = Get-LatestRelease $e
-        $latest = if ($rel) { $rel.Version } else { $offline = $true; '-' }
-        if ($status -eq 'Installed' -and $rel -and $have -ne $rel.Version) { $status = 'Update ready'; $newer = $true }
+        $latest = if ($rel) { $rel.Version } else { '-' }
+        $old = $status -and $have -and $rel -and $have -ne $rel.Version
+        $gone = $status -eq 'Needs update'          # recorded, but the game file no longer contains it
+        if ($old) { $updates += "$($e.Title) $have -> $($rel.Version)" }
+        if ($gone) { $status = 'Not installed' + $(if ($have) { " (had $have)" }) } elseif ($old) { $status = 'UPDATE READY' }
         $item = New-Object System.Windows.Forms.ListViewItem($e.Title)
-        [void]$item.SubItems.Add($(if ($have) { $have } else { '-' }))
-        [void]$item.SubItems.Add($(if ($status) { $status } else { '-' }))
+        [void]$item.SubItems.Add($(if ($have -and -not $gone) { $have } else { '-' }))
         [void]$item.SubItems.Add($latest)
+        [void]$item.SubItems.Add($(if ($rel) { $rel.Date } else { '-' }))
+        [void]$item.SubItems.Add($(if ($status) { $status } else { 'Not installed' }))
         [void]$item.SubItems.Add($e.About)
         $item.Tag = $e.Id
         $item.Checked = [bool]$status
+        if ($old) { $item.BackColor = [System.Drawing.Color]::Moccasin }
+        if ($gone) { $item.BackColor = [System.Drawing.Color]::MistyRose }
         [void]$list.Items.Add($item)
     }
-    $msg = @(Get-Problems $state)
-    if ($newer) { $msg += 'A newer version is available: press Install / Update.' }
-    if ($offline) { $msg += 'Could not reach GitHub, so latest versions are unknown. Press Refresh to try again.' }
-    if (-not $msg) { $msg = @('No problems found. Tick the mods you want, then press a button.') }
+    $msg = @()
+    if ($updates -and -not $state.GameUpdated) { $msg += "UPDATE AVAILABLE: $($updates -join ', '). Press Install / Update." }
+    $msg += @(Get-Problems $state)
+    $self = Get-LoaderUpdate
+    $btnSelf.Visible = [bool]$self
+    if ($self) { $btnSelf.Text = "Update loader to $($self.Version)"; $msg += "A newer Mod Loader is available ($($self.Version))." }
+    if ($FromCache) { $msg += 'Could not reach GitHub: showing the last known list. Press Refresh to try again.' }
+    if (-not $msg) { $msg = @('Everything is up to date. Tick the mods you want, then press Install / Update or Uninstall.') }
     $btnInstall.Enabled = -not @($msg | Where-Object { $_.StartsWith('CONFLICT') })
     $head.Text = $msg -join "`n"
+    $foot.Text = "Close VHOLUME first. A game window opens and closes while mods are built.   Loader $(Get-LoaderVersion)"
+    Show-Details
 }
 
 function Get-Ticked { @($list.CheckedItems | ForEach-Object { [string]$_.Tag }) }
@@ -115,14 +166,16 @@ $btnRemove.Add_Click({
 $btnReset.Add_Click({
     if ([System.Windows.Forms.MessageBox]::Show("Remove ALL mods and put the normal game back?`nYour saved data is kept.", $form.Text, 'YesNo') -eq 'Yes') { Start-Operation 'reset' @() }
 })
-$btnRefresh.Add_Click({ Update-View })
+$btnRefresh.Add_Click({ Update-View -Force })
 
 if ($Picture) {
     # testing only: draw the window to an image without showing it
     Update-View
+    if ($list.Items.Count) { $list.Items[0].Selected = $true }
     $form.StartPosition = 'Manual'; $form.Location = New-Object System.Drawing.Point(-3000, -3000); $form.ShowInTaskbar = $false
     $form.Show()
     [System.Windows.Forms.Application]::DoEvents()
+    Show-Details
     $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
     $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
     $bmp.Save($Picture); $form.Close()

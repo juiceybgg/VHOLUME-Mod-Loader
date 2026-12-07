@@ -2,7 +2,7 @@
 
 One window to install, update and remove my VHOLUME mods. Use it if you want more than one at the same time.
 
-**[Download 0.1.0](https://github.com/juiceybgg/VHOLUME-Mod-Loader/releases/download/v0.1.0/VHOLUME-Mod-Loader-0.1.0.zip)**
+**[Download 0.2.0](https://github.com/juiceybgg/VHOLUME-Mod-Loader/releases/download/v0.2.0/VHOLUME-Mod-Loader-0.2.0.zip)**
 
 Windows. [Changelog](CHANGELOG.md)
 
@@ -26,7 +26,9 @@ Windows. [Changelog](CHANGELOG.md)
 | Uninstall | Removes the ticked mods. The others stay. |
 | Reset game (no mods) | Removes every mod and puts the original game file back. |
 
-The window also shows what is installed, what is out of date and anything that would clash.
+The window also shows what is installed, what is out of date and anything that would clash. Click a mod to see what is new in it. New mods of mine show up in the list by themselves, and the loader offers its own update when there is one.
+
+On 0.1.0? Download this one once; from here on it updates itself.
 
 A game window opens and closes by itself while mods are built. Your saved data is kept.
 
