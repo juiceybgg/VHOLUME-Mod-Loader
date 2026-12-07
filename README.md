@@ -6,6 +6,8 @@ One window to install, update and remove my VHOLUME mods. Use it if you want mor
 
 Windows. [Changelog](CHANGELOG.md)
 
+![The Mod Loader window](docs/mod-loader.png)
+
 ## Mods it handles
 
 - [Shuffle%](https://github.com/juiceybgg/ShufflePercent): random runs, challenges and playlists
@@ -16,7 +18,7 @@ Windows. [Changelog](CHANGELOG.md)
 
 1. Unzip anywhere (not inside the game folder).
 2. Close VHOLUME and run `MOD-LOADER.cmd`.
-3. Tick the mods you want and press a button.
+3. Tick the mods you want, then press **Install / Update**.
 
 | Button | What it does |
 |---|---|
