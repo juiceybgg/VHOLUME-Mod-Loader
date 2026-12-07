@@ -3,11 +3,20 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Catalog = @(
-    @{ Id = 'ShufflePercent'; Title = 'Shuffle%';        Repo = 'juiceybgg/ShufflePercent'; About = 'Random runs, challenges and playlists'; Cls = 'UShufflePercentSubsystem' }
-    @{ Id = 'GhostView';      Title = 'GhostView';       Repo = 'juiceybgg/GhostView';      About = 'Keep leaderboard ghosts, watch two side by side'; Cls = 'UGvSubsystem' }
-    @{ Id = 'VholumeRanked';  Title = 'VHOLUME Ranked';  Repo = 'juiceybgg/VHOLUME-Ranked'; About = 'Ranked 1v1 and Open matches (test build)'; Cls = 'URankedSubsystem' }
+# The mod list is not built in: it is every public repo of $Owner with the topic $Topic. Each such repo has a
+# mod.json at its top (name, cls, title, about) and a release with the mod's zip. The built-in rows below are
+# only used when GitHub has never been reached.
+$Owner      = 'juiceybgg'
+$Topic      = 'vholume-mod'
+$LoaderRepo = "$Owner/VHOLUME-Mod-Loader"
+$BuiltIn = @(
+    @{ Id = 'ShufflePercent'; Title = 'Shuffle%';       Repo = "$Owner/ShufflePercent"; About = 'Random runs, challenges and playlists'; Cls = 'UShufflePercentSubsystem' }
+    @{ Id = 'GhostView';      Title = 'GhostView';      Repo = "$Owner/GhostView";      About = 'Keep leaderboard ghosts, watch two side by side'; Cls = 'UGvSubsystem' }
+    @{ Id = 'VholumeRanked';  Title = 'VHOLUME Ranked'; Repo = "$Owner/VHOLUME-Ranked"; About = 'Ranked 1v1 and Open matches (test build)'; Cls = 'URankedSubsystem' }
 )
+$Catalog = $BuiltIn
+$Releases = @{}          # repo -> latest release, filled by Update-Catalog
+$FromCache = $false      # true when the last refresh could not reach GitHub
 
 $Kit      = Join-Path $env:LOCALAPPDATA 'VHOLUME-Mods'
 $ModsDir  = Join-Path $Kit 'mods'
@@ -101,7 +110,7 @@ function Get-Problems($state) {
     if ($other) { $out += "CONFLICT: $($other -join ', ') is installed and is not managed here. Press Reset game before installing." }
     if ($state.Foreign) { $out += "CONFLICT: $($state.Foreign -join ', ') has changed the game file. Press Reset game before installing." }
     elseif ($state.Changed) { $out += 'The game file was changed by something this manager does not know. Reset game puts the original back.' }
-    if ($state.GameUpdated) { $out += 'VHOLUME has updated since your mods were installed: press Install / Update.' }
+    if ($state.GameUpdated) { $out += 'VHOLUME has updated and your mods are NOT in the game right now: press Install / Update.' }
     $lost = @($Catalog | Where-Object { (Get-ModStatus $state $_.Id) -eq 'Needs update' } | ForEach-Object { $_.Title })
     if ($lost -and -not $state.GameUpdated) { $out += "$($lost -join ', ') is no longer in the game: press Install / Update." }
     $old = @($Catalog | Where-Object { (Get-ModStatus $state $_.Id) -eq 'Old install' } | ForEach-Object { $_.Title })
@@ -136,18 +145,103 @@ function Find-Conflicts([hashtable]$roots) {
     $out
 }
 
-# Latest release of one mod (pre-releases count: Ranked is one). $null when GitHub cannot be reached.
-function Get-LatestRelease($entry) {
-    try {
-        $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$($entry.Repo)/releases" -Headers @{ 'User-Agent' = 'vholume-mod-manager' } -TimeoutSec 20
-        foreach ($r in @($list)) {
-            if ($r.draft) { continue }
-            $a = @($r.assets) | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
-            if (-not $a) { continue }
-            return [pscustomobject]@{ Version = ([string]$r.tag_name).TrimStart('v'); Name = [string]$a.name; Url = [string]$a.browser_download_url; Digest = [string]$a.digest; Size = [long]$a.size }
+$Headers = @{ 'User-Agent' = 'vholume-mod-loader' }
+function Invoke-GitHub([string]$url) { $answer = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 20; $answer }   # the variable makes PS 5.1 hand back one item per entry
+
+# Latest release of one repo (pre-releases count: Ranked is one). $null when there is none; throws when unreachable.
+function Request-Release([string]$repo) {
+    foreach ($r in @(Invoke-GitHub "https://api.github.com/repos/$repo/releases?per_page=10")) {
+        if ($r.draft) { continue }
+        $a = @($r.assets) | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
+        if (-not $a) { continue }
+        return [pscustomobject]@{
+            Version = ([string]$r.tag_name).TrimStart('v'); Name = [string]$a.name; Url = [string]$a.browser_download_url
+            Digest = [string]$a.digest; Size = [long]$a.size; Downloads = [int]$a.download_count
+            Date = ([datetime]$r.published_at).ToString('yyyy-MM-dd'); Notes = [string]$r.body; Page = [string]$r.html_url
+            PreRelease = [bool]$r.prerelease
         }
-    } catch { }
+    }
     $null
+}
+
+$CacheFile = Join-Path $Home_ 'catalog.json'
+function Read-Cache {
+    if (-not (Test-Path $CacheFile)) { return }
+    try {
+        $c = Get-Content $CacheFile -Raw | ConvertFrom-Json
+        $mods = @($c.mods | ForEach-Object { @{ Id = $_.Id; Title = $_.Title; Repo = $_.Repo; About = $_.About; Cls = $_.Cls } })
+        if ($mods) { $script:Catalog = $mods }
+        foreach ($p in $c.releases.PSObject.Properties) { $script:Releases[$p.Name] = $p.Value }
+    } catch { }
+}
+
+# Ask GitHub which mods exist and what their latest releases are. Falls back to the last answer.
+function Update-Catalog([switch]$Force) {
+    # GitHub allows about 60 questions an hour: reuse a recent answer unless the player pressed Refresh
+    if (-not $Force -and (Test-Path $CacheFile) -and ((Get-Date) - (Get-Item $CacheFile).LastWriteTime).TotalMinutes -lt 10) { Read-Cache; $script:FromCache = $false; return }
+    try {
+        $mods = @()
+        $rels = @{}
+        foreach ($repo in @(Invoke-GitHub "https://api.github.com/users/$Owner/repos?per_page=100")) {
+            if (@($repo.topics) -notcontains $Topic) { continue }
+            try { $m = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$($repo.full_name)/$($repo.default_branch)/mod.json" -Headers $Headers -TimeoutSec 20 }
+            catch { continue }
+            if ($m -is [string]) { $m = $m.TrimStart([char]0xFEFF) | ConvertFrom-Json }
+            if ($m.name -notmatch '^[A-Za-z0-9_\-]+$' -or -not $m.cls) { continue }     # the name becomes a folder name
+            $rel = Request-Release $repo.full_name
+            if (-not $rel) { continue }
+            $title = if ($m.title) { [string]$m.title } else { [string]$repo.name }
+            $about = if ($m.about) { [string]$m.about } else { [string]$repo.description }
+            $mods += @{ Id = [string]$m.name; Title = $title; Repo = [string]$repo.full_name; About = $about; Cls = [string]$m.cls }
+            $rels[[string]$repo.full_name] = $rel
+        }
+        if (-not $mods) { throw 'no mods listed' }
+        try { $self = Request-Release $LoaderRepo; if ($self) { $rels[$LoaderRepo] = $self } } catch { }
+        $script:Catalog = @($mods | Sort-Object { $_.Title })
+        $script:Releases = $rels
+        $script:FromCache = $false
+        New-Item -ItemType Directory -Force $Home_ | Out-Null
+        @{ mods = @($script:Catalog | ForEach-Object { [pscustomobject]$_ }); releases = $rels } | ConvertTo-Json -Depth 5 | Set-Content $CacheFile -Encoding UTF8
+    }
+    catch { $script:FromCache = $true; Read-Cache }
+}
+
+function Get-LatestRelease($entry) {
+    if ($script:Releases.ContainsKey($entry.Repo)) { return $script:Releases[$entry.Repo] }
+    try { $r = Request-Release $entry.Repo; if ($r) { $script:Releases[$entry.Repo] = $r }; return $r } catch { }
+    $null
+}
+
+# ---- The loader updating itself -------------------------------------------------------------------
+$LoaderDir = Split-Path -Parent $PSScriptRoot
+function Get-LoaderVersion { $f = Join-Path $LoaderDir 'VERSION'; if (Test-Path $f) { (Get-Content $f -Raw).Trim() } else { '0.0.0' } }
+function Get-LoaderUpdate {
+    $r = $script:Releases[$LoaderRepo]
+    if (-not $r) { return $null }
+    try { if ([version]$r.Version -gt [version](Get-LoaderVersion)) { return $r } } catch { }
+    $null
+}
+function Save-Download($rel, [string]$zip) {
+    if ($env:VMM_LOCAL_ZIPS) { Copy-Item (Join-Path $env:VMM_LOCAL_ZIPS $rel.Name) $zip -Force }
+    else { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $rel.Url -OutFile $zip -Headers $Headers }
+    if ($rel.Digest -like 'sha256:*' -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $rel.Digest.Substring(7)) {
+        Remove-Item -LiteralPath $zip -Force
+        throw 'The download does not match the published file. Nothing was changed. Try again.'
+    }
+}
+# Replaces the loader's own files with the newest release (its scripts are already loaded, so this is safe).
+function Update-Loader {
+    $rel = Get-LoaderUpdate
+    if (-not $rel) { throw 'The loader is already up to date.' }
+    $work = Join-Path $Home_ 'self-update'
+    if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    New-Item -ItemType Directory -Force $work | Out-Null
+    $zip = Join-Path $work $rel.Name
+    Save-Download $rel $zip
+    Expand-Archive -LiteralPath $zip -DestinationPath "$work\new" -Force
+    $new = Get-ChildItem "$work\new" -Recurse -Filter Manager.ps1 | Select-Object -First 1
+    if (-not $new) { throw 'The download does not contain the loader. Nothing was changed.' }
+    Copy-Item (Join-Path (Split-Path -Parent $new.Directory.FullName) '*') $LoaderDir -Recurse -Force
 }
 
 function Find-PackageRoot([string]$dir) {
@@ -174,16 +268,8 @@ function Get-Package([string]$id) {
 
     New-Item -ItemType Directory -Force $base | Out-Null
     $zip = Join-Path $base $rel.Name
-    if ($env:VMM_LOCAL_ZIPS) { Copy-Item (Join-Path $env:VMM_LOCAL_ZIPS $rel.Name) $zip -Force }
-    else {
-        Write-Host ("Downloading {0} {1} ({2:N1} MB) from github.com/{3}..." -f $e.Title, $rel.Version, ($rel.Size / 1MB), $e.Repo)
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -UseBasicParsing -Uri $rel.Url -OutFile $zip -Headers @{ 'User-Agent' = 'vholume-mod-manager' }
-    }
-    if ($rel.Digest -like 'sha256:*') {
-        $h = (Get-FileHash $zip -Algorithm SHA256).Hash
-        if ($h -ne $rel.Digest.Substring(7)) { Remove-Item $zip -Force; throw "The download of $($e.Title) does not match the published file. Nothing was installed. Try again." }
-    }
+    Write-Host ("Downloading {0} {1} ({2:N1} MB) from github.com/{3}..." -f $e.Title, $rel.Version, ($rel.Size / 1MB), $e.Repo)
+    Save-Download $rel $zip
     if (Test-Path $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
     Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
     Remove-Item -LiteralPath $zip -Force
@@ -252,8 +338,7 @@ function Install-Mods([string[]]$ids) {
     $clash = @(Find-Conflicts $check)
     if ($clash) { throw ("These mods cannot be installed together yet:`n  " + ($clash -join "`n  ") + "`nNothing was changed.") }
     # Shuffle% / GhostView carry the newest installer, so one of them runs the build when present.
-    $order = @('VholumeRanked', 'GhostView', 'ShufflePercent') | Where-Object { $all -contains $_ }
-    $driver = @($order)[-1]
+    $driver = @($all | Sort-Object { switch ($_) { 'ShufflePercent' { 3 } 'GhostView' { 2 } 'VholumeRanked' { 0 } default { 1 } } })[-1]
     $backup = Backup-Registry
     $result = 'FAILED'
     try {
@@ -288,7 +373,10 @@ function Uninstall-Mods([string[]]$ids) {
 # Every mod out, the game's original file back.
 function Reset-Game {
     Assert-GameClosed
-    $root = Get-Package 'GhostView'          # smallest download, has the reset action
+    $id = if (Get-CatalogEntry 'GhostView') { 'GhostView' } else { $Catalog[0].Id }     # GhostView: smallest download
+    $root = Get-Package $id
     $result = Invoke-Installer $root 'Reset'
     if ($result -ne 'RESET') { throw 'The reset did not finish (see above). In Steam: VHOLUME > Properties > Installed Files > Verify integrity of game files.' }
 }
+
+Read-Cache
