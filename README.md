@@ -32,6 +32,25 @@ On 0.1.0? Download this one once; from here on it updates itself.
 
 A game window opens and closes by itself while mods are built. Your saved data is kept.
 
+## Game updated?
+
+Press **Install / Update**. If a mod still does not work, check its page for a new version.
+
+<details>
+<summary>No new version yet? Go back to the matching game version</summary>
+
+1. Press Win+R, enter `steam://open/console`.
+2. Run the command for those mod versions from the table and wait for *Depot download complete*. The download lands in `steamapps\content\app_4131730\depot_4131731` inside your Steam folder.
+3. Copy the downloaded files over your VHOLUME folder, then press **Install / Update**.
+
+Steam can update the game again later. Verify integrity of game files gets you back to the latest version.
+
+| Mod versions | VHOLUME Steam build | Game updated | Steam console command for that game version |
+|---|---|---|---|
+| Shuffle% 1.1.2, GhostView 1.0.5, VHOLUME Ranked 0.2.0 | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
+
+</details>
+
 ## Good to know
 
 - It downloads each mod's latest release from its GitHub page, checks the file against the published checksum and runs that mod's own installer.
