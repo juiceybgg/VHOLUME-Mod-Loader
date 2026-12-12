@@ -14,6 +14,7 @@ Windows. [Changelog](CHANGELOG.md). [Older versions](https://github.com/juiceybg
 - [GhostView](https://github.com/juiceybgg/GhostView): keep leaderboard ghosts and watch two side by side
 - [VHOLUME Ranked](https://github.com/juiceybgg/VHOLUME-Ranked): ranked 1v1 and Open matches (test build)
 - [Run Clipper](https://github.com/juiceybgg/RunClipper): cuts a clip of every finished run out of your OBS recording (made for my own setup)
+- [Routebook](https://github.com/juiceybgg/Routebook): routes, checkpoints, splits and run history (pre-release)
 
 ## Use it
 
