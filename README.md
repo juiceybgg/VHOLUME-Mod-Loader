@@ -49,7 +49,7 @@ Steam can update the game again later. Verify integrity of game files gets you b
 <!-- versions -->
 | Mod versions | VHOLUME Steam build | Game updated | Steam console command for that game version |
 |---|---|---|---|
-| [Shuffle% 1.1.2](https://github.com/juiceybgg/ShufflePercent/releases/tag/v1.1.2), [GhostView 1.1.0](https://github.com/juiceybgg/GhostView/releases/tag/v1.1.0), [VHOLUME Ranked 0.2.0](https://github.com/juiceybgg/VHOLUME-Ranked/releases/tag/v0.2.0), [Run Clipper 0.3.2](https://github.com/juiceybgg/RunClipper/releases/tag/v0.3.2) | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
+| [Shuffle% 1.1.2](https://github.com/juiceybgg/ShufflePercent/releases/tag/v1.1.2), [GhostView 1.1.1](https://github.com/juiceybgg/GhostView/releases/tag/v1.1.1), [Run Clipper 0.3.2](https://github.com/juiceybgg/RunClipper/releases/tag/v0.3.2) | 27325765 | 2026-12-11 | `download_depot 4131730 4131731 5022810199269099972` |
 
 <!-- /versions -->
 
