@@ -12,7 +12,6 @@ $LoaderRepo = "$Owner/VHOLUME-Mod-Loader"
 $BuiltIn = @(
     @{ Id = 'ShufflePercent'; Title = 'Shuffle%';       Repo = "$Owner/ShufflePercent"; About = 'Random runs, challenges and playlists'; Cls = 'UShufflePercentSubsystem' }
     @{ Id = 'GhostView';      Title = 'GhostView';      Repo = "$Owner/GhostView";      About = 'Keep leaderboard ghosts, watch two side by side'; Cls = 'UGvSubsystem' }
-    @{ Id = 'VholumeRanked';  Title = 'VHOLUME Ranked'; Repo = "$Owner/VHOLUME-Ranked"; About = 'Ranked 1v1 and Open matches (test build)'; Cls = 'URankedSubsystem' }
 )
 $Catalog = $BuiltIn
 $Releases = @{}          # repo -> latest release, filled by Update-Catalog
@@ -148,7 +147,7 @@ function Find-Conflicts([hashtable]$roots) {
 $Headers = @{ 'User-Agent' = 'vholume-mod-loader' }
 function Invoke-GitHub([string]$url) { $answer = Invoke-RestMethod -Uri $url -Headers $Headers -TimeoutSec 20; $answer }   # the variable makes PS 5.1 hand back one item per entry
 
-# Latest release of one repo (pre-releases count: Ranked is one). $null when there is none; throws when unreachable.
+# Latest release of one repo (pre-releases count). $null when there is none; throws when unreachable.
 function Request-Release([string]$repo) {
     foreach ($r in @(Invoke-GitHub "https://api.github.com/repos/$repo/releases?per_page=10")) {
         if ($r.draft) { continue }
@@ -338,7 +337,7 @@ function Install-Mods([string[]]$ids) {
     $clash = @(Find-Conflicts $check)
     if ($clash) { throw ("These mods cannot be installed together yet:`n  " + ($clash -join "`n  ") + "`nNothing was changed.") }
     # Shuffle% / GhostView carry the newest installer, so one of them runs the build when present.
-    $driver = @($all | Sort-Object { switch ($_) { 'ShufflePercent' { 3 } 'GhostView' { 2 } 'VholumeRanked' { 0 } default { 1 } } })[-1]
+    $driver = @($all | Sort-Object { switch ($_) { 'ShufflePercent' { 3 } 'GhostView' { 2 } default { 1 } } })[-1]
     $backup = Backup-Registry
     $result = 'FAILED'
     try {
