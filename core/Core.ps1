@@ -33,6 +33,11 @@ function Get-InstalledVersion([string]$id) {
     if (Test-Path (Join-Path $ModsDir "$id\mod.json")) { return '?' }
     ''
 }
+# $true when the GitHub release is newer than the installed copy. Falls back to "they differ"
+# when either side is not a plain numeric version (a '?' placeholder or a 'x.y.z-beta' tag).
+function Test-NewerRelease([string]$have, [string]$latest) {
+    try { return ([version]$latest -gt [version]$have) } catch { return $have -ne $latest }
+}
 # Mods in the shared installer that this manager does not know about: left alone.
 function Get-OtherMods { @(Get-InstalledNames | Where-Object { -not (Get-CatalogEntry $_) }) }
 
@@ -206,6 +211,7 @@ function Update-Catalog([switch]$Force) {
 }
 
 function Get-LatestRelease($entry) {
+    if (-not $entry) { return $null }
     if ($script:Releases.ContainsKey($entry.Repo)) { return $script:Releases[$entry.Repo] }
     try { $r = Request-Release $entry.Repo; if ($r) { $script:Releases[$entry.Repo] = $r }; return $r } catch { }
     $null
@@ -223,10 +229,13 @@ function Get-LoaderUpdate {
 function Save-Download($rel, [string]$zip) {
     if ($env:VMM_LOCAL_ZIPS) { Copy-Item (Join-Path $env:VMM_LOCAL_ZIPS $rel.Name) $zip -Force }
     else { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $rel.Url -OutFile $zip -Headers $Headers }
-    if ($rel.Digest -like 'sha256:*' -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $rel.Digest.Substring(7)) {
-        Remove-Item -LiteralPath $zip -Force
-        throw 'The download does not match the published file. Nothing was changed. Try again.'
+    if ($rel.Digest -like 'sha256:*') {
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $rel.Digest.Substring(7)) {
+            Remove-Item -LiteralPath $zip -Force
+            throw 'The download does not match the published file. Nothing was changed. Try again.'
+        }
     }
+    else { Write-Host 'WARNING: no checksum published for this release, skipped verification.' }
 }
 # Replaces the loader's own files with the newest release (its scripts are already loaded, so this is safe).
 function Update-Loader {
@@ -249,10 +258,22 @@ function Find-PackageRoot([string]$dir) {
     $null
 }
 
+# The shared installer's own version, from the "# installer-version: N" line in its Build.ps1: the newest copy drives the build.
+# A package without the line counts as 0, so it never wins over a marked one.
+function Get-InstallerVersion([string]$root) {
+    if (-not $root) { return 0.0 }
+    $f = Join-Path $root 'scripts\Build.ps1'
+    if (-not (Test-Path $f)) { return 0.0 }
+    $m = [regex]::Match((Get-Content $f -Raw), 'installer-version:\s*([0-9]+(?:\.[0-9]+)?)')
+    if ($m.Success) { return [double]$m.Groups[1].Value }
+    0.0
+}
+
 # Folder (the one holding mod.json, src, scripts) of the newest copy of a mod, downloading it if needed.
 # $env:VMM_LOCAL_ZIPS (testing only): folder holding the release zips, used instead of downloading.
 function Get-Package([string]$id) {
     $e = Get-CatalogEntry $id
+    if (-not $e) { throw "Unknown mod: $id. Check the name and try again." }
     $rel = Get-LatestRelease $e
     $base = Join-Path $Packages $id
     if (-not $rel) {
@@ -263,7 +284,10 @@ function Get-Package([string]$id) {
     $dest = Join-Path $base $rel.Version
     $root = if (Test-Path $dest) { Find-PackageRoot $dest }
     $mark = Join-Path $dest 'complete.txt'
-    if ($root -and (Test-Path $mark) -and (Get-Content $mark -Raw).Trim() -eq $rel.Digest) { return $root }
+    # A release without a digest is recorded as such, never as an empty marker a later run would trust.
+    $stamp = if ($rel.Digest) { $rel.Digest } else { 'no checksum published' }
+    $marked = if (Test-Path $mark) { ([string](Get-Content $mark -Raw)).Trim() } else { '' }
+    if ($root -and $marked -eq $stamp) { return $root }
 
     New-Item -ItemType Directory -Force $base | Out-Null
     $zip = Join-Path $base $rel.Name
@@ -274,7 +298,7 @@ function Get-Package([string]$id) {
     Remove-Item -LiteralPath $zip -Force
     $root = Find-PackageRoot $dest
     if (-not $root) { throw "The $($e.Title) download has no installer in it." }
-    Set-Content $mark $rel.Digest -Encoding ASCII
+    Set-Content $mark $stamp -Encoding ASCII
     $root
 }
 
@@ -287,7 +311,14 @@ function Invoke-Installer([string]$root, [string]$action) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Action $action | Out-Host
     $lines = @(Get-Content $log -ErrorAction SilentlyContinue)
     if ($lines.Count -le $before) { return 'FAILED' }
-    ($lines[-1] -split '\s{2,}')[2]
+    # Only this run's lines count: a trailing warning must not decide the result. A fixed RESULT=<value>
+    # marker wins when the installer writes one; otherwise Build.ps1's "date  mod  result  action" line.
+    $new = @($lines | Select-Object -Skip $before)
+    $mark = @($new | ForEach-Object { if ($_ -match '^\s*RESULT=(.+?)\s*$') { $Matches[1] } })
+    if ($mark) { return $mark[-1] }
+    $row = @($new | ForEach-Object { ,@($_ -split '\s{2,}') } | Where-Object { $_.Count -ge 4 -and $_[3] -eq $action })[-1]
+    if (-not $row) { return 'FAILED' }
+    $row[2]
 }
 
 # The installer's registry of mods (what a rebuild includes). Saved first so a failed run changes nothing.
@@ -324,6 +355,8 @@ function Assert-GameClosed {
 # Install or update the chosen mods, together with every other installed mod we know brought up to date.
 # One game compile for the whole set: all but one are put in the registry, the last one's installer builds them all.
 function Install-Mods([string[]]$ids) {
+    $unknown = @($ids | Where-Object { -not (Get-CatalogEntry $_) })
+    if ($unknown) { throw "Unknown mod: $($unknown -join ', ')." }
     Assert-GameClosed
     $state = Get-GameState
     $blockers = @(Get-Problems $state | Where-Object { $_.StartsWith('CONFLICT') })
@@ -336,8 +369,8 @@ function Install-Mods([string[]]$ids) {
     foreach ($k in $roots.Keys) { $check[$k] = $roots[$k] }
     $clash = @(Find-Conflicts $check)
     if ($clash) { throw ("These mods cannot be installed together yet:`n  " + ($clash -join "`n  ") + "`nNothing was changed.") }
-    # Shuffle% / GhostView carry the newest installer, so one of them runs the build when present.
-    $driver = @($all | Sort-Object { switch ($_) { 'ShufflePercent' { 3 } 'GhostView' { 2 } default { 1 } } })[-1]
+    # The newest installer drives the build: each package declares its version in its Build.ps1. The id breaks ties.
+    $driver = @($all | Sort-Object { Get-InstallerVersion $roots[$_] }, { $_ })[-1]
     $backup = Backup-Registry
     $result = 'FAILED'
     try {
@@ -356,7 +389,13 @@ function Uninstall-Mods([string[]]$ids) {
     # A mod from an older download has no record to take out: the original file goes back instead.
     $old = @($ids | Where-Object { (Get-ModStatus $state $_) -eq 'Old install' })
     $ids = @($ids | Where-Object { $old -notcontains $_ })
-    if (-not $ids) { Reset-Game; return }
+    if (-not $ids) {
+        # Putting the original file back removes every other mod too: ask before doing that.
+        $titles = ($old | ForEach-Object { (Get-CatalogEntry $_).Title }) -join ', '
+        $answer = Read-Host "`n$titles came from an older download and cannot be removed on its own.`nPutting the original game file back removes ALL mods (your saved data is kept).`nType YES to continue, or press Enter to cancel"
+        if ($answer -ne 'YES') { Write-Host 'Nothing was changed.'; return }
+        Reset-Game; return
+    }
     $driver = $ids[-1]
     $root = Get-Package $driver
     $backup = Backup-Registry
@@ -372,6 +411,28 @@ function Uninstall-Mods([string[]]$ids) {
 # Every mod out, the game's original file back.
 function Reset-Game {
     Assert-GameClosed
+    # The original script file saved by the installer (stock) is enough on its own: restore it without a download.
+    $stock = Join-Path $Kit 'stock\PrecompiledScript.Cache'
+    $stateFile = Join-Path $Kit 'stock\state.json'
+    $live = Get-GameScriptFile
+    # Only when the live file is exactly the one our installer built (no game update or other tool since) and the
+    # saved original is intact. Anything else goes through the installer, which checks the game version.
+    $saved = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json }
+    if ($live -and (Test-Path $live) -and (Test-Path $stock) -and $saved -and $saved.mergedSha -and
+        (Get-FileHash $live -Algorithm SHA256).Hash -eq $saved.mergedSha -and (Get-FileHash $stock -Algorithm SHA256).Hash -eq $saved.stockSha) {
+        Copy-Item $stock $live -Force
+        $s = Get-Content $stateFile -Raw | ConvertFrom-Json
+        $s.mergedSha = ''; $s.installedBuildId = ''
+        $s | ConvertTo-Json | Set-Content $stateFile -Encoding UTF8
+        $launchDir = Join-Path $env:LOCALAPPDATA 'VHOLUME\Saved\VHOLUME-Mods'
+        foreach ($d in (Get-ChildItem $ModsDir -Directory -ErrorAction SilentlyContinue)) {
+            Remove-Item (Join-Path $launchDir "Remove-$($d.Name).cmd") -Force -ErrorAction SilentlyContinue
+            Remove-Item $d.FullName -Recurse -Force
+        }
+        Remove-Item (Join-Path $launchDir 'Reset-Game.cmd') -Force -ErrorAction SilentlyContinue
+        Write-Host 'All mods are removed. The original game script file is back.'
+        return
+    }
     $id = if (Get-CatalogEntry 'GhostView') { 'GhostView' } else { $Catalog[0].Id }     # GhostView: smallest download
     $root = Get-Package $id
     $result = Invoke-Installer $root 'Reset'

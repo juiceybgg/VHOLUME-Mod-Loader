@@ -74,7 +74,7 @@ function Show-Details {
     $item = @($list.SelectedItems) | Select-Object -First 1
     if (-not $item) { $details.Text = 'Click a mod to see what is new in it.'; return }
     $e = Get-CatalogEntry ([string]$item.Tag)
-    $r = Get-LatestRelease $e
+    $r = if ($e -and $script:Releases.ContainsKey($e.Repo)) { $script:Releases[$e.Repo] } else { $null }   # no network from a click
     if (-not $r) { $details.Text = "$($e.Title)`r`nNo release information (GitHub not reached)."; return }
     $kind = if ($r.PreRelease) { ' (test build)' } else { '' }
     $notes = $r.Notes -replace '\[([^\]]+)\]\([^)]+\)', '$1' -replace '(?m)^#+\s*', '' -replace '\*\*|`', ''
@@ -98,17 +98,46 @@ $btnSelf.Add_Click({
 
 $buttons = @($btnInstall, $btnRemove, $btnRefresh, $btnReset)
 
-function Update-View([switch]$Force) {
-    Update-Catalog -Force:$Force
+# GitHub must never be asked on the window thread: it answers slowly and the window would freeze.
+$script:RefreshPs = $null; $script:RefreshRun = $null
+function Start-CatalogRefresh([bool]$Force) {
+    if ($script:RefreshRun -and -not $script:RefreshRun.IsCompleted) { return }    # one at a time
+    $btnInstall.Enabled = $false; $btnRemove.Enabled = $false; $btnRefresh.Enabled = $false
+    $head.Text = 'Checking GitHub for the latest versions... (the window stays usable)'
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript({
+        param($root, $force)
+        . (Join-Path $root 'Core.ps1')
+        Update-Catalog -Force:$force
+        [pscustomobject]@{ Catalog = @($script:Catalog); Releases = $script:Releases; FromCache = $script:FromCache }
+    }).AddArgument($PSScriptRoot).AddArgument($Force)
+    $script:RefreshPs = $ps; $script:RefreshRun = $ps.BeginInvoke()
+    $refreshTimer.Start()
+}
+$refreshTimer = New-Object System.Windows.Forms.Timer
+$refreshTimer.Interval = 200
+$refreshTimer.Add_Tick({
+    if (-not $script:RefreshRun -or -not $script:RefreshRun.IsCompleted) { return }
+    $refreshTimer.Stop()
+    $r = $null
+    try { $r = $script:RefreshPs.EndInvoke($script:RefreshRun) | Select-Object -First 1 }
+    catch { $script:FromCache = $true }
+    finally { if ($script:RefreshPs) { $script:RefreshPs.Dispose() }; $script:RefreshPs = $null; $script:RefreshRun = $null }
+    if ($r) { $script:Catalog = $r.Catalog; $script:Releases = $r.Releases; $script:FromCache = $r.FromCache }
+    Update-View
+    $btnRemove.Enabled = $true; $btnRefresh.Enabled = $true
+})
+
+function Update-View {          # draws only: reads $Catalog / $Releases, never the network
     $list.Items.Clear()
     $updates = @()
     $state = Get-GameState
     foreach ($e in $Catalog) {
         $status = Get-ModStatus $state $e.Id
         $have = Get-InstalledVersion $e.Id
-        $rel = Get-LatestRelease $e
+        $rel = if ($script:Releases.ContainsKey($e.Repo)) { $script:Releases[$e.Repo] } else { $null }
         $latest = if ($rel) { $rel.Version } else { '-' }
-        $old = $status -and $have -and $rel -and $have -ne $rel.Version
+        $old = $status -and $have -and $rel -and (Test-NewerRelease $have $rel.Version)
         $gone = $status -eq 'Needs update'          # recorded, but the game file no longer contains it
         if ($old) { $updates += "$($e.Title) $have -> $($rel.Version)" }
         if ($gone) { $status = 'Not installed' + $(if ($have) { " (had $have)" }) } elseif ($old) { $status = 'UPDATE READY' }
@@ -148,7 +177,7 @@ function Start-Operation([string]$op, [string[]]$ids) {
     $p = Start-Process powershell.exe -ArgumentList $argText -PassThru
     while (-not $p.HasExited) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
     foreach ($b in $buttons) { $b.Enabled = $true }
-    Update-View
+    Start-CatalogRefresh $false
 }
 
 $btnInstall.Add_Click({
@@ -166,10 +195,11 @@ $btnRemove.Add_Click({
 $btnReset.Add_Click({
     if ([System.Windows.Forms.MessageBox]::Show("Remove ALL mods and put the normal game back?`nYour saved data is kept.", $form.Text, 'YesNo') -eq 'Yes') { Start-Operation 'reset' @() }
 })
-$btnRefresh.Add_Click({ Update-View -Force })
+$btnRefresh.Add_Click({ Start-CatalogRefresh $true })
 
 if ($Picture) {
     # testing only: draw the window to an image without showing it
+    Update-Catalog
     Update-View
     if ($list.Items.Count) { $list.Items[0].Selected = $true }
     $form.StartPosition = 'Manual'; $form.Location = New-Object System.Drawing.Point(-3000, -3000); $form.ShowInTaskbar = $false
@@ -181,5 +211,5 @@ if ($Picture) {
     $bmp.Save($Picture); $form.Close()
     return
 }
-$form.Add_Shown({ $head.Text = 'Checking for the latest versions...'; $form.Refresh(); Update-View })
+$form.Add_Shown({ Read-Cache; Update-View; Start-CatalogRefresh $false })
 [void]$form.ShowDialog()

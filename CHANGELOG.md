@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (2026-12-17)
+
+Small fixes: an unknown mod name now gives a clear message, a release without a published checksum installs with a warning instead of failing, the newest installer copy is used when several mods bring one, and the result of an install is read more reliably.
+
 ## 0.2.1 (2026-12-13)
 
 Updated mod list.
