@@ -12,10 +12,14 @@ $LoaderRepo = "$Owner/VHOLUME-Mod-Loader"
 $BuiltIn = @(
     @{ Id = 'ShufflePercent'; Title = 'Shuffle%';       Repo = "$Owner/ShufflePercent"; About = 'Random runs, challenges and playlists'; Cls = 'UShufflePercentSubsystem' }
     @{ Id = 'GhostView';      Title = 'GhostView';      Repo = "$Owner/GhostView";      About = 'Keep leaderboard ghosts, watch two side by side'; Cls = 'UGvSubsystem' }
+    @{ Id = 'Routebook';      Title = 'Routebook';      Repo = "$Owner/Routebook";      About = 'Routes, checkpoints, splits and run history'; Cls = 'URoutebookSubsystem' }
+    @{ Id = 'RunClipper';     Title = 'Run Clipper';    Repo = "$Owner/RunClipper";     About = 'Cuts a clip of every finished run out of your OBS recording'; Cls = 'URcSubsystem' }
+    @{ Id = 'CoopRun';        Title = 'Co-op Speedrun'; Repo = "$Owner/CoopRun";        About = 'Run the campaign together in a lobby'; Cls = 'UCrSubsystem' }
 )
 $Catalog = $BuiltIn
 $Releases = @{}          # repo -> latest release, filled by Update-Catalog
-$FromCache = $false      # true when the last refresh could not reach GitHub
+$FromCache = $false      # true when the last refresh got no list from GitHub
+$CacheWhy = ''           # why not, in plain words
 
 $Kit      = Join-Path $env:LOCALAPPDATA 'VHOLUME-Mods'
 $ModsDir  = Join-Path $Kit 'mods'
@@ -180,6 +184,17 @@ function Read-Cache {
 }
 
 # Ask GitHub which mods exist and what their latest releases are. Falls back to the last answer.
+# Why GitHub gave no answer: it allows about 60 questions an hour per connection, which is not the same as being offline.
+function Get-GitHubProblem($err) {
+    $r = $err.Exception.Response
+    if ($r -and [int]$r.StatusCode -in 403, 429) {
+        $when = 'in an hour at most'
+        try { $when = 'after ' + [DateTimeOffset]::FromUnixTimeSeconds([long]$r.Headers['X-RateLimit-Reset']).ToLocalTime().ToString('HH:mm') } catch { }
+        return "GitHub only answers so many questions an hour and that is used up: showing the last known list. Press Refresh again $when."
+    }
+    if ($r) { return "GitHub answered with an error ($([int]$r.StatusCode)): showing the last known list. Press Refresh to try again." }
+    'Could not reach GitHub: showing the last known list. Press Refresh to try again.'
+}
 function Update-Catalog([switch]$Force) {
     # GitHub allows about 60 questions an hour: reuse a recent answer unless the player pressed Refresh
     if (-not $Force -and (Test-Path $CacheFile) -and ((Get-Date) - (Get-Item $CacheFile).LastWriteTime).TotalMinutes -lt 10) { Read-Cache; $script:FromCache = $false; return }
@@ -207,7 +222,7 @@ function Update-Catalog([switch]$Force) {
         New-Item -ItemType Directory -Force $Home_ | Out-Null
         @{ mods = @($script:Catalog | ForEach-Object { [pscustomobject]$_ }); releases = $rels } | ConvertTo-Json -Depth 5 | Set-Content $CacheFile -Encoding UTF8
     }
-    catch { $script:FromCache = $true; Read-Cache }
+    catch { $script:FromCache = $true; $script:CacheWhy = Get-GitHubProblem $_; Read-Cache }
 }
 
 function Get-LatestRelease($entry) {

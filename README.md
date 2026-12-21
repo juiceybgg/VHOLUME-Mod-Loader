@@ -2,7 +2,7 @@
 
 One window to install, update and remove my VHOLUME mods. Use it if you want more than one at the same time.
 
-**[Download 0.2.2](https://github.com/juiceybgg/VHOLUME-Mod-Loader/releases/download/v0.2.2/VHOLUME-Mod-Loader-0.2.2.zip)**
+**[Download 0.2.3](https://github.com/juiceybgg/VHOLUME-Mod-Loader/releases/download/v0.2.3/VHOLUME-Mod-Loader-0.2.3.zip)**
 
 Windows. [Changelog](CHANGELOG.md). [Older versions](https://github.com/juiceybgg/VHOLUME-Mod-Loader/releases)
 
@@ -14,6 +14,7 @@ Windows. [Changelog](CHANGELOG.md). [Older versions](https://github.com/juiceybg
 - [GhostView](https://github.com/juiceybgg/GhostView): keep leaderboard ghosts and watch two side by side
 - [Run Clipper](https://github.com/juiceybgg/RunClipper): cuts a clip of every finished run out of your OBS recording (made for my own setup)
 - [Routebook](https://github.com/juiceybgg/Routebook): routes, checkpoints, splits and run history (pre-release)
+- [CoopRun](https://github.com/juiceybgg/CoopRun): run the campaign together in a lobby, host only (pre-release, early test)
 
 ## Use it
 
@@ -49,7 +50,7 @@ Steam can update the game again later. Verify integrity of game files gets you b
 <!-- versions -->
 | Mod versions | VHOLUME Steam build | Game updated | Steam console command for that game version |
 |---|---|---|---|
-| [Shuffle% 1.2.0](https://github.com/juiceybgg/ShufflePercent/releases/tag/v1.2.0), [GhostView 1.4.1](https://github.com/juiceybgg/GhostView/releases/tag/v1.4.1), [Run Clipper 0.4.1](https://github.com/juiceybgg/RunClipper/releases/tag/v0.4.1), [Routebook 3.15.0](https://github.com/juiceybgg/Routebook/releases/tag/v3.15.0) | 27509230 | 2026-12-18 | `download_depot 4131730 4131731 845407865333854520` |
+| [Shuffle% 1.2.1](https://github.com/juiceybgg/ShufflePercent/releases/tag/v1.2.1), [GhostView 1.6.1](https://github.com/juiceybgg/GhostView/releases/tag/v1.6.1), [Run Clipper 0.4.2](https://github.com/juiceybgg/RunClipper/releases/tag/v0.4.2), [Routebook 3.17.1](https://github.com/juiceybgg/Routebook/releases/tag/v3.17.1), [CoopRun 0.5.0](https://github.com/juiceybgg/CoopRun/releases/tag/v0.5.0) | 27527208 | 2026-12-19 | `download_depot 4131730 4131731 6880566466159715338` |
 
 <!-- /versions -->
 

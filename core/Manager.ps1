@@ -109,7 +109,7 @@ function Start-CatalogRefresh([bool]$Force) {
         param($root, $force)
         . (Join-Path $root 'Core.ps1')
         Update-Catalog -Force:$force
-        [pscustomobject]@{ Catalog = @($script:Catalog); Releases = $script:Releases; FromCache = $script:FromCache }
+        [pscustomobject]@{ Catalog = @($script:Catalog); Releases = $script:Releases; FromCache = $script:FromCache; CacheWhy = $script:CacheWhy }
     }).AddArgument($PSScriptRoot).AddArgument($Force)
     $script:RefreshPs = $ps; $script:RefreshRun = $ps.BeginInvoke()
     $refreshTimer.Start()
@@ -123,7 +123,7 @@ $refreshTimer.Add_Tick({
     try { $r = $script:RefreshPs.EndInvoke($script:RefreshRun) | Select-Object -First 1 }
     catch { $script:FromCache = $true }
     finally { if ($script:RefreshPs) { $script:RefreshPs.Dispose() }; $script:RefreshPs = $null; $script:RefreshRun = $null }
-    if ($r) { $script:Catalog = $r.Catalog; $script:Releases = $r.Releases; $script:FromCache = $r.FromCache }
+    if ($r) { $script:Catalog = $r.Catalog; $script:Releases = $r.Releases; $script:FromCache = $r.FromCache; $script:CacheWhy = $r.CacheWhy }
     Update-View
     $btnRemove.Enabled = $true; $btnRefresh.Enabled = $true
 })
@@ -159,7 +159,7 @@ function Update-View {          # draws only: reads $Catalog / $Releases, never 
     $self = Get-LoaderUpdate
     $btnSelf.Visible = [bool]$self
     if ($self) { $btnSelf.Text = "Update loader to $($self.Version)"; $msg += "A newer Mod Loader is available ($($self.Version))." }
-    if ($FromCache) { $msg += 'Could not reach GitHub: showing the last known list. Press Refresh to try again.' }
+    if ($FromCache) { $msg += $(if ($CacheWhy) { $CacheWhy } else { 'Could not reach GitHub: showing the last known list. Press Refresh to try again.' }) }
     if (-not $msg) { $msg = @('Everything is up to date. Tick the mods you want, then press Install / Update or Uninstall.') }
     $btnInstall.Enabled = -not @($msg | Where-Object { $_.StartsWith('CONFLICT') })
     $head.Text = $msg -join "`n"
